@@ -1,0 +1,16 @@
+{
+  "name": "sagara-android-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "demo": "node simulator.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mqtt": "^5.16.1"
+  },
+  "devDependencies": {
+    "aedes": "^0.51.3"
+  }
+}
