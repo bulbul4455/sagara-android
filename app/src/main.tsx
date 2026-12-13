@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { createRoot } from 'react-dom/client'
-import { demo, loadAccess, pair, readState, sendCommand, type Access, type Command, type Snapshot } from './gateway'
+import { demo, readState, sendCommand, type Command, type Snapshot } from './gateway'
+import { Chart } from './Chart'
 import './styles.css'
 
 const statusLabels = {
@@ -16,7 +16,7 @@ const alarmLabels = {
   overTemp: 'Alat melaporkan suhu terlalu tinggi.',
   sensorFail: 'Alat melaporkan gangguan sensor suhu.',
   connectionLost: 'Alat melaporkan gangguan koneksi.',
-  processComplete: 'Proses pengeringan selesai.',
+  processComplete: 'Proses berakhir karena batas waktu alat.',
   timerComplete: 'Waktu pengeringan selesai.',
 }
 
@@ -32,56 +32,33 @@ function timer(seconds: number) {
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor(seconds / 60) % 60
   const remainder = seconds % 60
-  return hours > 0 ? `${hours} jam ${minutes} menit` : `${minutes} menit ${remainder} detik`
+  return [ ...(hours ? [hours] : []), minutes, remainder ].map(n => String(n).padStart(2, '0')).join(':')
 }
 
-function Pairing({ onPaired }: { onPaired: (access: Access) => void }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    setBusy(true)
-    setError('')
-    try {
-      onPaired(await pair(String(form.get('address')), String(form.get('code'))))
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'Pemasangan belum berhasil.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <details className="panel">
-    <summary>Pasangkan HP dengan bantuan teknisi</summary>
-    <form onSubmit={submit}>
-      <p>Pemasangan ini hanya dilakukan sekali pada HP ini.</p>
-      <label htmlFor="address">Alamat gateway</label>
-      <input id="address" name="address" type="url" placeholder="https://..." autoCapitalize="none" required />
-      <label htmlFor="code">Kode pemasangan</label>
-      <input id="code" name="code" type="text" autoCapitalize="none" spellCheck={false} required />
-      <button disabled={busy}>{busy ? 'Sedang memasangkan…' : 'Pasangkan HP'}</button>
-      {error && <p role="alert" className="warning">{error}</p>}
-    </form>
-  </details>
-}
-
-function Dashboard({ access, onRevoked, onPaired }: {
-  access: Access
+export function Dashboard({ onRevoked }: {
   onRevoked: () => void
-  onPaired: (access: Access) => void
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [link, setLink] = useState<'loading' | 'ready' | 'offline'>('loading')
   const [temperature, setTemperature] = useState('')
   const [minutes, setMinutes] = useState('')
-  const [review, setReview] = useState<{ targetTemp: number; minutes: number }>()
+  const [review, setReview] = useState<{ targetTemp: number; minutes: number | null }>()
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState<Command['action']>()
   const [needsCheck, setNeedsCheck] = useState(false)
   const activeRequest = useRef<{ action: Command['action'] }>(null)
   const stateEpoch = useRef(0)
+  const editedMinutes = useRef(false)
+  const target = snapshot?.telemetry?.targetTemp
+  const duration = snapshot?.telemetry?.timerDuration
+  useEffect(() => {
+    if (target) setTemperature(String(target))
+  }, [target])
+  useEffect(() => {
+    if (!editedMinutes.current && duration && duration % 6 === 0 && duration <= 86400) {
+      setMinutes(String(duration / 60))
+    }
+  }, [duration])
 
   useEffect(() => {
     let alive = true
@@ -91,9 +68,9 @@ function Dashboard({ access, onRevoked, onPaired }: {
       const request = ++revision
       const epoch = stateEpoch.current
       try {
-        const result = await readState(access)
+        const result = await readState()
         if (!alive || request !== revision || document.hidden) return
-        if (result.status === 401) return onRevoked()
+        if ([401, 403].includes(result.status)) return onRevoked()
         if (epoch !== stateEpoch.current) return
         if (result.status !== 200) throw new Error()
         setSnapshot(result.data)
@@ -120,7 +97,7 @@ function Dashboard({ access, onRevoked, onPaired }: {
       clearTimeout(task)
       document.removeEventListener('visibilitychange', visibilityChanged)
     }
-  }, [access, onRevoked])
+  }, [onRevoked])
 
   const data = snapshot?.telemetry
   const fresh = link === 'ready' && !!snapshot?.fresh && !!data
@@ -130,7 +107,6 @@ function Dashboard({ access, onRevoked, onPaired }: {
     && data.processState !== 'error' && !pending && !needsCheck
   const canStart = canHeat && !active
   const canResume = canHeat && data.jobActive && data.processState === 'paused'
-  const showStop = (active && data?.mode !== 'manual') || !!pending || needsCheck
   const status = fresh ? statusLabels[data.processState] : ({
     loading: 'Menghubungkan ke alat…',
     offline: 'Koneksi terputus',
@@ -145,9 +121,9 @@ function Dashboard({ access, onRevoked, onPaired }: {
     setPending(command.action)
     setMessage('Menunggu konfirmasi dari alat…')
     try {
-      const { status, data } = await sendCommand(access, command)
+      const { status, data } = await sendCommand(command)
       if (activeRequest.current !== request) return
-      if (status === 401) return onRevoked()
+      if ([401, 403].includes(status)) return onRevoked()
       if (data.state && !document.hidden) {
         ++stateEpoch.current
         setSnapshot(data.state)
@@ -155,7 +131,8 @@ function Dashboard({ access, onRevoked, onPaired }: {
       }
       if (status !== 200 || data.code !== 'confirmed') {
         if (status !== 200 || data.code === 'unconfirmed') setNeedsCheck(true)
-        setMessage(errorLabels[data.code] ?? errorLabels.unconfirmed)
+        setMessage(command.action === 'stop' && data.code === 'unconfirmed'
+          ? 'Penghentian belum terkonfirmasi. Periksa alat secara langsung.' : errorLabels[data.code] ?? errorLabels.unconfirmed)
         return
       }
       setNeedsCheck(false)
@@ -163,11 +140,13 @@ function Dashboard({ access, onRevoked, onPaired }: {
         start: 'Alat mengonfirmasi pemanasan dimulai.',
         resume: 'Alat mengonfirmasi pemanasan dilanjutkan.',
         stop: 'Alat mengonfirmasi pemanasan berhenti.',
+        setTarget: 'Suhu target dikonfirmasi alat.',
+        setMode: 'Mode operasi dikonfirmasi alat.',
       }[command.action])
     } catch {
       if (activeRequest.current === request) {
         setNeedsCheck(true)
-        setMessage(errorLabels.unconfirmed)
+        setMessage(command.action === 'stop' ? 'Penghentian belum terkonfirmasi. Periksa alat secara langsung.' : errorLabels.unconfirmed)
       }
     } finally {
       if (activeRequest.current === request) {
@@ -181,86 +160,74 @@ function Dashboard({ access, onRevoked, onPaired }: {
     event.preventDefault()
     if (canStart) {
       setMessage('')
-      setReview({ targetTemp: Number(temperature), minutes: Number(minutes) })
+      setReview({ targetTemp: Number(temperature), minutes: minutes === '' ? null : Number(minutes) })
     }
   }
 
   return <>
-    <section className="panel reading" aria-labelledby="title">
-      <h1 id="title">Kontrol pengering</h1>
+    <section className="intro" aria-labelledby="title">
+      <h1 id="title">Kontrol Furnace</h1>
       {demo && <p className="warning">Simulasi. Tidak terhubung ke alat nyata.</p>}
-      <p className="status" role="status">{status}</p>
+      <div className="signals">{[
+        ['ESP32', link === 'ready' && snapshot?.connected ? snapshot.online ? 'Online' : 'Offline' : 'Belum diketahui'],
+        ['Sensor Suhu', fresh ? data.sensorOk ? 'Siap' : 'Error' : 'Belum diketahui'],
+        ['MQTT', link === 'ready' ? snapshot?.connected ? 'Terhubung' : 'Terputus' : 'Belum diketahui'],
+      ].map(([label, value]) => <span key={label} data-ok={['Siap', 'Online', 'Terhubung'].includes(value)}>{label}: {value}</span>)}</div>
+    </section>
+    <section className="panel reading">
       <div className="temperature">
-        <span>{fresh ? 'Suhu saat ini' : 'Suhu terakhir terbaca'}</span>
-        <strong>{data?.temp == null ? 'Belum tersedia' : `${data.temp.toLocaleString('id-ID', { maximumFractionDigits: 1 })} °C`}</strong>
+        <span>Timer Pengeringan{data && !fresh ? ' · Data terakhir' : ''}</span>
+        <strong>{!data ? '--:--' : data.timerRemaining >= 0 ? timer(data.timerRemaining) : active ? 'Kontinu' : 'Standby'}</strong>
+        <p className="status" role="status">{status}</p>
+        {data?.timerWaitingForSetpoint && <p>Menunggu suhu target</p>}
       </div>
-      {data && <dl>
-        <div><dt>Suhu target</dt><dd>{data.targetTemp > 0 ? `${data.targetTemp} °C` : 'Belum diatur'}</dd></div>
-        <div><dt>Sisa waktu</dt><dd>{data.timerWaitingForSetpoint ? 'Menunggu suhu target'
-          : data.timerRemaining >= 0 ? timer(data.timerRemaining) : 'Tidak ada timer'}</dd></div>
-      </dl>}
+      {data && !fresh && <p className="warning">Data terakhir. Kondisi heater saat ini belum diketahui.</p>}
+      <dl>
+        <div><dt>Suhu aktual</dt><dd>{data?.temp == null ? 'Belum tersedia' : `${data.temp} °C`}</dd></div>
+        <div><dt>Target suhu</dt><dd>{data?.targetTemp ? `${data.targetTemp} °C` : 'Belum diatur'}</dd></div>
+        <div><dt>Duty cycle SSR</dt><dd>{data?.duty == null ? 'Belum tersedia' : `${data.duty.toFixed(1)}%`}</dd></div>
+        <div><dt>Heater</dt><dd>{!data ? 'Belum diketahui' : data.heaterOn ? 'ON' : 'OFF'}</dd></div>
+      </dl>
     </section>
     {snapshot?.alarm && <p className="warning" role="status">Pemberitahuan terakhir: {alarmLabels[snapshot.alarm.type]}</p>}
     {data && fresh && !data.sensorOk && <p className="warning">Sensor suhu bermasalah. Periksa alat secara langsung.</p>}
     {data && fresh && ((data.temp !== null && data.temp >= 65) || data.processState === 'error')
       && <p className="warning">Pemanasan tidak bisa dimulai. Periksa kondisi alat secara langsung.</p>}
     {fresh && data?.mode === 'manual' && <p className="warning">Alat dalam mode manual. Gunakan kontrol pada alat.</p>}
-    {showStop && <section className="panel controls" aria-label="Kontrol proses">
-      <button className="danger" disabled={!remote || pending === 'stop' || (!active && !needsCheck)}
+    <section className="panel controls" aria-label="Kontrol proses">
+      <h2>Panel Kontrol</h2>
+      <span>Mode operasi</span><div className="modes">{(['manual', 'web'] as const).map(mode =>
+        <button key={mode} className="secondary" aria-pressed={fresh && data.mode === mode}
+          disabled={!fresh || active || !!pending || data?.mode === mode}
+          onClick={() => void run({ action: 'setMode', mode })}>{mode === 'web' ? 'Web Control' : 'Manual'}</button>)}</div>
+      <button className="danger" disabled={!remote || pending === 'stop'}
         onClick={() => void run({ action: 'stop' })}>
-        {pending === 'stop' ? 'Sedang menghentikan…' : 'Hentikan pemanasan'}
+        {pending === 'stop' ? 'Sedang menghentikan…' : 'Stop / Emergency'}
       </button>
       {!remote && <p className="warning">Penghentian lewat HP tidak tersedia. Gunakan kontrol pada alat.</p>}
       {data?.processState === 'paused' && data.jobActive && <button disabled={!canResume} onClick={() => void run({ action: 'resume' })}>
         Lanjutkan pemanasan
       </button>}
-    </section>}
+    </section>
     {message && <p className="notice" role="status">{message}</p>}
-    {!active && !pending && <section className="panel" aria-labelledby="settings">
+    <section className="panel" aria-labelledby="settings">
       <h2 id="settings">Atur pemanasan</h2>
       {review ? <div className="controls">
-        <p>Suhu target <strong>{review.targetTemp} °C</strong>, selama <strong>{review.minutes} menit</strong>. Waktu dihitung setelah suhu target tercapai.</p>
+        <p>Suhu target <strong>{review.targetTemp} °C</strong>. {review.minutes === null ? 'Mode kontinu, tanpa timer.' : `${review.minutes} menit setelah suhu target tercapai.`}</p>
         <button autoFocus disabled={!canStart} onClick={() => void run({ action: 'start', ...review })}>Konfirmasi mulai</button>
         <button className="secondary" onClick={() => setReview(undefined)}>Kembali ke pengaturan</button>
       </div> : <form onSubmit={reviewStart}>
         <label htmlFor="temperature">Suhu target (°C)</label>
         <input id="temperature" type="number" inputMode="numeric" min="1" max="60" step="1" required
           value={temperature} onChange={(event) => setTemperature(event.target.value)} />
-        <label htmlFor="minutes">Durasi (menit)</label>
-        <input id="minutes" type="number" inputMode="numeric" min="1" max="1440" step="1" required
-          value={minutes} onChange={(event) => setMinutes(event.target.value)} />
-        <button disabled={!canStart}>Mulai pemanasan</button>
+        <button type="button" className="secondary" disabled={!canHeat || !Number.isInteger(Number(temperature)) || +temperature < 1 || +temperature > 60}
+          onClick={() => void run({ action: 'setTarget', targetTemp: +temperature })}>Set suhu target</button>
+        <label htmlFor="minutes">Durasi timer (menit, opsional)</label>
+        <input id="minutes" type="number" inputMode="decimal" min=".1" max="1440" step=".1" placeholder="Kosongkan untuk mode kontinu"
+          value={minutes} onChange={(event) => { editedMinutes.current = true; setMinutes(event.target.value) }} />
+        <button className="start" disabled={!canStart}>Mulai pemanasan</button>
       </form>}
-    </section>}
-    {link === 'offline' && !demo && !active && !pending && !needsCheck && <Pairing onPaired={onPaired} />}
+    </section>
+    <Chart state={snapshot} fresh={fresh}/>
   </>
 }
-
-function App() {
-  const [access, setAccess] = useState<Access>()
-  const [loading, setLoading] = useState(true)
-  const [revoked, setRevoked] = useState(false)
-  const [storageIssue, setStorageIssue] = useState(false)
-  const onRevoked = useRef(() => { setRevoked(true); setAccess(undefined) }).current
-
-  useEffect(() => {
-    loadAccess().then(setAccess, () => setStorageIssue(true)).finally(() => setLoading(false))
-  }, [])
-
-  return <>
-    <header><span>SAGARA</span></header>
-    <main>
-      {access ? <Dashboard key={access.token} access={access} onRevoked={onRevoked} onPaired={setAccess} /> : <>
-        <section className="panel reading">
-          <h1>Kontrol pengering</h1>
-          <p role="status">{loading ? 'Menyiapkan panel kontrol…' : revoked ? 'Akses HP ini dicabut.'
-            : storageIssue ? 'Akses HP tidak dapat dibaca. Pasangkan kembali dengan teknisi.' : 'HP belum dipasangkan ke alat.'}</p>
-        </section>
-        {!loading && <Pairing onPaired={setAccess} />}
-      </>}
-    </main>
-    <footer>Panel kontrol pengering SAGARA</footer>
-  </>
-}
-
-createRoot(document.getElementById('root')!).render(<App />)

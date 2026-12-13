@@ -1,7 +1,4 @@
 import { createServer } from 'node:net'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { once } from 'node:events'
 import { pathToFileURL } from 'node:url'
 import aedes from 'aedes'
@@ -18,7 +15,7 @@ export async function simulate() {
   const device = mqtt.connect(url, { will: { topic: 'furnace/status', payload: '{"online":false}', retain: true } })
   await once(device, 'connect')
   let data = {
-    temp: 28, targetTemp: 0, heaterOn: false, sensorOk: true, mode: 'web',
+    temp: 28, targetTemp: 0, duty: 0, heaterOn: false, sensorOk: true, mode: 'web',
     processState: 'idle', timerRemaining: -1, timerWaitingForSetpoint: false, jobActive: false,
   }
   const publish = (topic, value, options) => device.publish(`furnace/${topic}`, JSON.stringify(value), options)
@@ -28,15 +25,17 @@ export async function simulate() {
   }
   await device.subscribeAsync('furnace/command')
   device.on('message', (_, payload) => {
-    const { commandId, action, targetTemp, seconds } = JSON.parse(payload.toString())
+    const { commandId, action, targetTemp, seconds, mode } = JSON.parse(payload.toString())
     publish('command/ack', { commandId, success: true })
+    if (action === 'setMode') telemetry({ mode })
+    if (action === 'setTarget') telemetry({ targetTemp })
     if (action === 'start') telemetry({
-      targetTemp, heaterOn: true, processState: 'running', jobActive: true,
-      timerRemaining: seconds, timerWaitingForSetpoint: data.temp < targetTemp,
+      targetTemp, duty: 85, heaterOn: true, processState: 'running', jobActive: true,
+      timerRemaining: seconds || -1, timerWaitingForSetpoint: seconds > 0 && data.temp < targetTemp,
     })
     if (action === 'resume') telemetry({ processState: 'running', heaterOn: true })
     if (action === 'stop') telemetry({
-      heaterOn: false, processState: 'stopped', jobActive: false,
+      heaterOn: false, duty: 0, processState: 'stopped', jobActive: false,
       timerRemaining: -1, timerWaitingForSetpoint: false,
     })
   })
@@ -44,10 +43,11 @@ export async function simulate() {
   const heartbeat = setInterval(() => {
     if (data.processState !== 'running') return telemetry()
     const temp = Math.min(Math.max(data.temp, data.targetTemp), data.temp + 1)
+    if (data.timerRemaining < 0) return telemetry({ temp })
     const remaining = data.timerWaitingForSetpoint ? data.timerRemaining : Math.max(0, data.timerRemaining - 1)
     if (remaining <= 0) {
       publish('alarm', { type: 'timerComplete' })
-      return telemetry({ temp, processState: 'complete', heaterOn: false, jobActive: false, timerRemaining: 0 })
+      return telemetry({ temp, processState: 'complete', duty: 0, heaterOn: false, jobActive: false, timerRemaining: 0 })
     }
     telemetry({ temp, timerRemaining: remaining, timerWaitingForSetpoint: temp < data.targetTemp })
   }, 1000)
@@ -66,13 +66,11 @@ export async function simulate() {
 
 async function main() {
   const simulator = await simulate()
-  const directory = await mkdtemp(join(tmpdir(), 'sagara-demo-'))
-  const gateway = await createGateway({ furnace: simulator.furnace, directory, demo: true })
+  const gateway = createGateway({ furnace: simulator.furnace, demo: true })
   gateway.server.listen(8787, '127.0.0.1', () => console.log('Simulator SAGARA: http://127.0.0.1:8787'))
   process.once('SIGINT', async () => {
     gateway.server.close()
     await simulator.close()
-    await rm(directory, { recursive: true })
   })
 }
 

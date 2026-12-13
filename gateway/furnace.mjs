@@ -15,9 +15,11 @@ const failure = (code) => ({ code })
 
 export function isCommand(value) {
   if (value?.action === 'stop' || value?.action === 'resume') return true
-  return value?.action === 'start'
-    && Number.isInteger(value.targetTemp) && value.targetTemp >= 1 && value.targetTemp <= 60
-    && Number.isInteger(value.minutes) && value.minutes >= 1 && value.minutes <= 1440
+  if (value?.action === 'setMode') return ['manual', 'web'].includes(value.mode)
+  if (!Number.isInteger(value?.targetTemp) || value.targetTemp < 1 || value.targetTemp > 60) return false
+  if (value.action === 'setTarget') return true
+  return value.action === 'start' && (value.minutes === null ||
+    (typeof value.minutes === 'number' && Number.isInteger(value.minutes * 10) && value.minutes >= 0.1 && value.minutes <= 1440))
 }
 
 export function connectFurnace(url, credentials) {
@@ -28,6 +30,7 @@ export function connectFurnace(url, credentials) {
   let receivedAt = null
   let alarm = null
   let pending = null
+  let samples = []
 
   function finish(result) {
     if (!pending) return
@@ -40,7 +43,8 @@ export function connectFurnace(url, credentials) {
   function snapshot() {
     const connected = client.connected && subscribed
     const fresh = connected && online && receivedAt !== null && Date.now() - receivedAt < 10_000
-    return { connected, online, fresh, receivedAt, telemetry, alarm }
+    const now = Date.now()
+    return { connected, online, fresh, receivedAt, now, telemetry, alarm, samples: samples.filter(p => now - p.at <= 60_000) }
   }
 
   client.on('connect', () => {
@@ -84,19 +88,24 @@ export function connectFurnace(url, credentials) {
       ...message,
       temp: message.sensorOk && Number.isFinite(message.temp) ? message.temp : null,
     }
+    samples = samples.filter(p => receivedAt - p.at <= 60_000)
+    samples.push({ at: receivedAt, temp: telemetry.temp })
     if (!pending?.acknowledged || !online) return
     const stopped = telemetry.mode === 'web' && telemetry.processState === 'stopped'
       && !telemetry.jobActive && !telemetry.heaterOn
     const running = telemetry.mode === 'web' && telemetry.processState === 'running' && telemetry.jobActive
-    if (pending.action === 'stop' ? stopped : running) finish({ code: 'confirmed' })
+    const expected = { stop: stopped, start: running && telemetry.targetTemp === pending.targetTemp,
+      resume: running, setMode: telemetry.mode === pending.mode, setTarget: telemetry.targetTemp === pending.targetTemp }
+    if (expected[pending.action]) finish({ code: 'confirmed' })
   })
 
-  function command(input) {
+  function command(input, operator) {
     if (!isCommand(input)) return failure('invalid')
     const { fresh, telemetry: current } = snapshot()
-    if (!fresh || current.mode !== 'web') return failure('unavailable')
+    if (!fresh || (input.action !== 'setMode' && current.mode !== 'web')) return failure('unavailable')
+    if (input.action === 'setMode' && current.jobActive) return failure('busy')
     if (pending && (input.action !== 'stop' || pending.action === 'stop')) return failure('busy')
-    if (input.action !== 'stop' && (!current.sensorOk || current.temp === null
+    if (['start', 'resume', 'setTarget'].includes(input.action) && (!current.sensorOk || current.temp === null
       || current.temp >= 65 || current.processState === 'error')) return failure('unavailable')
     if (input.action === 'start' && (current.jobActive || ['running', 'paused'].includes(current.processState))) {
       return failure('busy')
@@ -108,13 +117,17 @@ export function connectFurnace(url, credentials) {
     finish(failure('superseded'))
     const id = randomInt(1, 2 ** 31)
     const packet = { commandId: id, action: input.action }
+    if (input.action === 'setMode') packet.mode = input.mode
+    if (input.action === 'setTarget') packet.targetTemp = input.targetTemp
     if (input.action === 'start') {
       packet.targetTemp = input.targetTemp
-      packet.seconds = input.minutes * 60
+      packet.seconds = Math.round((input.minutes ?? 0) * 60)
+      packet.operatorUid = operator?.uid
+      packet.operatorEmail = operator?.email
     }
     return new Promise((resolve) => {
       const timer = setTimeout(() => finish(failure('unconfirmed')), 10_000)
-      pending = { id, action: input.action, acknowledged: false, timer, resolve }
+      pending = { ...packet, id, acknowledged: false, timer, resolve }
       // No MQTT replay after a disconnect. Success requires the ESP32 ACK and fresh telemetry.
       client.publish(topic.command, JSON.stringify(packet), { qos: 0, retain: false }, (error) => {
         if (error && pending?.id === id) finish(failure('unconfirmed'))

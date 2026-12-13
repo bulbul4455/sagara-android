@@ -2,6 +2,7 @@ node_modules/
 dist/
 .env
 .env.local
+google-services.json
 .data/
 *.jks
 *.p12

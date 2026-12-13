@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
 import { once } from 'node:events'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { createGateway } from './server.mjs'
@@ -11,9 +8,12 @@ import { simulate } from './simulator.mjs'
 test('akses HP dan konfirmasi perintah melalui broker simulasi', async (t) => {
   const simulation = await simulate()
   t.after(() => simulation.close())
-  const directory = await mkdtemp(join(tmpdir(), 'sagara-test-'))
-  t.after(() => rm(directory, { recursive: true }))
-  const gateway = await createGateway({ furnace: simulation.furnace, directory, demo: true, log: () => {} })
+  const token = 'operator-test'
+  const gateway = createGateway({ furnace: simulation.furnace, verify: async (value) => {
+    if (value === 'no-role') return { uid: 'other' }
+    if (value !== token) throw Error()
+    return { uid: 'op', role: 'operator' }
+  } })
   gateway.server.listen(0, '127.0.0.1')
   await once(gateway.server, 'listening')
   t.after(() => new Promise((resolve) => gateway.server.close(resolve)))
@@ -25,11 +25,7 @@ test('akses HP dan konfirmasi perintah melalui broker simulasi', async (t) => {
   })
 
   assert.equal((await fetch(`${address}/state`)).status, 401)
-  const code = gateway.createPairingCode()
-  const paired = await post('/pair', { code })
-  assert.equal(paired.status, 200)
-  const { token } = await paired.json()
-  assert.equal((await post('/pair', { code })).status, 403)
+  assert.equal((await post('/command', { action: 'stop' }, 'no-role')).status, 403)
   assert.equal((await post('/command', { action: 'stop' })).status, 401)
 
   async function waitForState(condition) {
@@ -43,6 +39,10 @@ test('akses HP dan konfirmasi perintah melalui broker simulasi', async (t) => {
   await waitForState((state) => state.fresh)
   const command = async (data) => (await post('/command', data, token)).json()
   const start = { action: 'start', targetTemp: 35, minutes: 10 }
+  assert.equal((await command({ action: 'setMode', mode: 'manual' })).code, 'confirmed')
+  assert.equal((await command(start)).code, 'unavailable')
+  assert.equal((await command({ action: 'setMode', mode: 'web' })).code, 'confirmed')
+  assert.equal((await command({ action: 'setTarget', targetTemp: 36 })).code, 'confirmed')
   assert.equal((await command({ ...start, minutes: 0 })).code, 'invalid')
   simulation.telemetry({ temp: 65 })
   await waitForState((state) => state.telemetry?.temp === 65)
@@ -61,11 +61,11 @@ test('akses HP dan konfirmasi perintah melalui broker simulasi', async (t) => {
   assert.equal(stopped.state.telemetry.processState, 'stopped')
   assert.equal(stopped.state.telemetry.heaterOn, false)
 
+  for (const minutes of [0.1, null]) {
+    assert.equal((await command({ ...start, minutes })).code, 'confirmed')
+    assert.equal((await command({ action: 'stop' })).code, 'confirmed')
+  }
   simulation.publish('status', { online: false }, { retain: true })
   await waitForState((state) => !state.fresh)
   assert.equal((await command(start)).code, 'unavailable')
-  await gateway.revoke(gateway.listDevices()[0])
-  assert.equal((await post('/command', { action: 'stop' }, token)).status, 401)
-  const reopened = await createGateway({ furnace: simulation.furnace, directory, demo: true })
-  assert.deepEqual(reopened.listDevices(), [])
 })
