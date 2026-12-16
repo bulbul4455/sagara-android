@@ -16,6 +16,9 @@
     "@capacitor/core": "^8.0.0",
     "@capacitor/filesystem": "^8.1.6",
     "@capacitor/share": "^8.0.3",
+    "@fontsource-variable/newsreader": "^5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

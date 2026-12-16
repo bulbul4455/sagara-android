@@ -1,28 +1,46 @@
 import type { Snapshot } from './gateway'
 
 export function Chart({ state, fresh }: { state?: Snapshot; fresh: boolean }) {
-  const points = state?.samples ?? []
+  const points = fresh ? state?.samples ?? [] : []
   const values = points.flatMap(p => p.temp === null ? [] : [p.temp])
-  const target = state?.telemetry?.targetTemp || 0
+  const data = fresh ? state?.telemetry : null
+  const target = data?.targetTemp ?? 0
   const min = Math.min(20, ...values)
-  const max = Math.max(90, target, ...values)
-  const y = (v: number) => 108 - 90 * (v - min) / (max - min)
-  let path = ''
+  const max = Math.max(85, target, ...values) + 5
+  const y = (v: number) => 215 - 195 * (v - min) / (max - min)
+  const segments: { start: number; end: number; path: string; y: number }[] = []
   let last = 0
   for (const p of points) {
     if (p.temp === null) { last = 0; continue }
-    const x = 34 + 258 * (1 - ((state?.now ?? p.at) - p.at) / 60000)
-    path += `${p.at - last > 5500 ? 'M' : 'L'}${x.toFixed(1)},${y(p.temp).toFixed(1)} `
+    const x = 380 - 340 * ((state?.now ?? p.at) - p.at) / 60000
+    const point = `${x},${y(p.temp)}`
+    if (!last || p.at - last > 5500) segments.push({ start: x, end: x, path: `M${point}`, y: y(p.temp) })
+    else {
+      const segment = segments[segments.length - 1]
+      segment.path += ` L${point}`
+      segment.end = x
+      segment.y = y(p.temp)
+    }
     last = p.at
   }
-  return <section className="panel"><h2>Grafik Suhu Real-Time</h2>
-    {!values.length ? <p>Belum ada pembacaan suhu dalam 60 detik terakhir.</p> : <>
-      <p>{fresh ? 'Suhu aktual' : 'Data terakhir'} · Target {target ? `${target} °C` : 'belum diatur'}</p>
-      <svg viewBox="0 0 300 132" role="img" aria-label="Grafik suhu aktual dan target, rentang 60 detik">
-        {[min, max].map(v => <g key={v}><text x="0" y={y(v) + 3}>{Math.round(v)}°</text><path d={`M34 ${y(v)}h258`} stroke="#ddd"/></g>)}
-        {target > 0 && <path d={`M34 ${y(target)}h258`} stroke="#17466f" strokeDasharray="4 4"/>}
-        <path d={path} fill="none" stroke="#b94218" strokeWidth="2.5"/>
-        <text x="34" y="128">60 detik lalu</text><text x="292" y="128" textAnchor="end">{fresh ? 'Sekarang' : 'Terakhir'}</text>
-      </svg></>}
+  return <section className="panel chart"><h2>Grafik Suhu Real-Time</h2>
+    <div className="temperatures">
+      <div><small>Suhu Aktual</small><strong>{data?.sensorOk && data.temp !== null ? `${data.temp.toFixed(1)}°C` : '--'}</strong></div>
+      <div><small>Target Suhu</small><strong>{data ? `${target.toFixed(1)}°C` : '--'}</strong></div>
+    </div>
+    <svg viewBox="0 0 400 245" role="img" aria-label="Grafik suhu aktual dan target, rentang 60 detik">
+      <defs><linearGradient id="heat" x2="0" y2="1">
+        <stop stopColor="#ff4d00" stopOpacity=".3"/><stop offset="1" stopColor="#ff4d00" stopOpacity=".05"/>
+      </linearGradient></defs>
+      {[20, 68.75, 117.5, 166.25, 215].map(row => <path key={row} d={`M40 ${row}h340`} stroke="#e5e5e5"/>)}
+      {[min, max].map(v => <text key={v} x="32" y={y(v)+3} textAnchor="end">{Math.round(v)}°</text>)}
+      {target >= min && <path d={`M40 ${y(target)}h340`} stroke="#17466f" strokeDasharray="5 5" strokeWidth="2"/>}
+      {segments.map(({path, start, end, y}, i) => <g key={i}>
+        <path d={`${path} L${end} 215 L${start} 215 Z`} fill="url(#heat)"/>
+        <path d={path} fill="none" stroke="#ff4d00" strokeWidth="3" strokeLinejoin="round"/>
+        <circle cx={end} cy={y} r="4" fill="#ff4d00"/>
+      </g>)}
+      <text x="200" y="240" textAnchor="middle">Waktu (60 detik terakhir)</text>
+    </svg>
   </section>
 }

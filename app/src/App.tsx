@@ -4,6 +4,7 @@ import { Dashboard } from './main'
 import { History } from './History'
 import { api, auth, demo, push } from './gateway'
 import logo from './logo.png'
+import { ArrowLeft, History as HistoryIcon, LogOut } from 'lucide-react'
 
 type Session = { uid: string; email: string; role: string }
 const simulation = { uid: 'simulator', email: 'Simulasi lokal', role: 'operator' }
@@ -119,8 +120,15 @@ function App() {
     finally { setBusy(false) }
   }
   return <>
-    <header><div className="brand"><img src={logo} width="38" height="38" alt=""/><div>SAGARA Dashboard<small>Electric Furnace Control</small></div></div>
-      {session && <button className="secondary" onClick={() => { setHistory(!history); setJob('') }}>{history ? 'Kontrol' : 'Riwayat'}</button>}</header>
+    <header><div className="topbar">
+      <div className="brand"><img src={logo} width="40" height="40" alt=""/><div>SAGARA Dashboard<small>Electric Furnace Control</small></div></div>
+      {session && <nav aria-label="Menu SAGARA">
+        <button className="secondary" onClick={() => { setHistory(!history); setJob(''); window.scrollTo(0, 0) }}>
+          {history ? <ArrowLeft size={17}/> : <HistoryIcon size={17}/>}{history ? 'Kontrol' : 'Riwayat'}
+        </button>
+        {!demo && <button className="logout" aria-label="Keluar dari akun" onClick={logout} disabled={pushBusy}><LogOut size={20}/></button>}
+      </nav>}
+    </div></header>
     <main>
       {error && <p role="alert" className="warning">{error}</p>}
       {!session ? <section className="panel"><h1>Login operator</h1>
@@ -134,7 +142,7 @@ function App() {
           {!demo && <div className="controls"><p>Terima pemberitahuan saat sesi pemanggangan Anda selesai.</p>
             <button className="secondary" onClick={enablePush} disabled={pushBusy}>{pushBusy ? 'Menghubungkan…' : 'Aktifkan notifikasi selesai'}</button>
             {pushStatus && <p role="status">{pushStatus}</p>}
-            <button className="secondary" disabled={pushBusy} onClick={logout}>Keluar dari akun</button></div>}
+          </div>}
         </details>
       </>}
     </main>
