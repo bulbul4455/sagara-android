@@ -91,8 +91,7 @@ export function connectFurnace(url, credentials) {
     samples = samples.filter(p => receivedAt - p.at <= 60_000)
     samples.push({ at: receivedAt, temp: telemetry.temp })
     if (!pending?.acknowledged || !online) return
-    // Firmware 1.3.2 returns to manual; earlier firmware stays in web mode.
-    const stopped = telemetry.processState === 'stopped'
+    const stopped = telemetry.mode === 'web' && telemetry.processState === 'stopped'
       && !telemetry.jobActive && !telemetry.heaterOn
     const running = telemetry.mode === 'web' && telemetry.processState === 'running' && telemetry.jobActive
     const expected = { stop: stopped, start: running && telemetry.targetTemp === pending.targetTemp,

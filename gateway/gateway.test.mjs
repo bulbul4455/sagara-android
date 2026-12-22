@@ -59,12 +59,9 @@ test('akses HP dan konfirmasi perintah melalui broker simulasi', async (t) => {
   const stopped = await command({ action: 'stop' })
   assert.equal(stopped.code, 'confirmed')
   assert.equal(stopped.state.telemetry.processState, 'stopped')
-  assert.equal(stopped.state.telemetry.mode, 'manual')
-  assert.equal((await command(start)).code, 'unavailable')
   assert.equal(stopped.state.telemetry.heaterOn, false)
 
   for (const minutes of [0.1, null]) {
-    assert.equal((await command({ action: 'setMode', mode: 'web' })).code, 'confirmed')
     assert.equal((await command({ ...start, minutes })).code, 'confirmed')
     assert.equal((await command({ action: 'stop' })).code, 'confirmed')
   }

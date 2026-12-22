@@ -35,7 +35,7 @@ export async function simulate() {
     })
     if (action === 'resume') telemetry({ processState: 'running', heaterOn: true })
     if (action === 'stop') telemetry({
-      mode: 'manual', heaterOn: false, duty: 0, processState: 'stopped', jobActive: false,
+      heaterOn: false, duty: 0, processState: 'stopped', jobActive: false,
       timerRemaining: -1, timerWaitingForSetpoint: false,
     })
   })
@@ -47,7 +47,7 @@ export async function simulate() {
     const remaining = data.timerWaitingForSetpoint ? data.timerRemaining : Math.max(0, data.timerRemaining - 1)
     if (remaining <= 0) {
       publish('alarm', { type: 'timerComplete' })
-      return telemetry({ temp, mode: 'manual', processState: 'complete', duty: 0, heaterOn: false, jobActive: false, timerRemaining: 0 })
+      return telemetry({ temp, processState: 'complete', duty: 0, heaterOn: false, jobActive: false, timerRemaining: 0 })
     }
     telemetry({ temp, timerRemaining: remaining, timerWaitingForSetpoint: temp < data.targetTemp })
   }, 1000)
