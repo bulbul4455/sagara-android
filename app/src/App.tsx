@@ -144,6 +144,19 @@ function App() {
             {pushStatus && <p role="status">{pushStatus}</p>}
           </div>}
         </details>
+        {!history && <section className="panel guide" aria-labelledby="panduan">
+          <h2 id="panduan">Prosedur Penggunaan Alat</h2>
+          <ol>
+            <li>Pastikan sakelar alat dalam posisi mati dan alat terhubung ke sumber listrik.</li>
+            <li>Buka pintu panel listrik dan naikkan tuas MCB ke posisi <strong>ON</strong>. Jangan sentuh kabel atau terminal listrik.</li>
+            <li>Tutup pintu panel, lalu nyalakan sakelar alat.</li>
+            <li>Buka situs web atau aplikasi SAGARA.</li>
+            <li>Masuk dengan akun yang telah diberi akses oleh admin.</li>
+            <li>Pilih <strong>Web Control</strong>. Masukkan suhu target, tekan <strong>Set</strong>, lalu isi durasi pengeringan dalam menit.</li>
+            <li>Periksa kembali suhu dan durasi, lalu tekan <strong>Mulai Pemanasan</strong>.</li>
+          </ol>
+          <aside><strong>Jika alat bermasalah:</strong> segera tekan tombol <strong>Emergency</strong> pada alat, lalu putuskan aliran listrik dari sumber utama jika aman dilakukan.</aside>
+        </section>}
       </>}
     </main>
   </>

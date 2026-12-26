@@ -60,6 +60,11 @@ h2 { font-size: 1.875rem; }
 }
 .signals span::before { content: ''; height: .5rem; width: .5rem; background: currentColor; border-radius: 50%; }
 .panel { background: white; border: 1px solid #0000000d; border-radius: 1.5rem; padding: var(--inset); }
+.guide { font-size: .875rem; line-height: 1.65; }
+.guide ol { padding-left: 1.4rem; margin-block: 1rem; }
+.guide li + li { margin-top: .65rem; }
+.guide li::marker { color: var(--blue); font-weight: 700; }
+.guide aside { padding: .875rem 1rem; border-radius: 1rem; color: #7f1d1d; background: #fef2f2; }
 .timer-panel { padding-block: 1.5rem; }
 .timer-panel h2 { font: 500 1.125rem/1.55 'Plus Jakarta Sans Variable', sans-serif; }
 .timer-row { padding-top: 1.25rem; flex-wrap: wrap; justify-content: space-between; gap: .75rem; }
