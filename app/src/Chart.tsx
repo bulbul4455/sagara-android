@@ -1,7 +1,10 @@
 import type { Snapshot } from './gateway'
 
-export function Chart({ state, fresh }: { state?: Snapshot; fresh: boolean }) {
-  const points = fresh ? state?.samples ?? [] : []
+const windowMs = 30 * 60_000
+
+export function Chart({ state, fresh, now }: { state?: Snapshot; fresh: boolean; now: number }) {
+  const points = state?.samples.filter(p => p.at >= now - windowMs && p.at <= now) ?? []
+  const xScale = (time: number) => 380 - 340 * (now - time) / windowMs
   const values = points.flatMap(p => p.temp === null ? [] : [p.temp])
   const data = fresh ? state?.telemetry : null
   const target = data?.targetTemp ?? 0
@@ -12,7 +15,7 @@ export function Chart({ state, fresh }: { state?: Snapshot; fresh: boolean }) {
   let last = 0
   for (const p of points) {
     if (p.temp === null) { last = 0; continue }
-    const x = 380 - 340 * ((state?.now ?? p.at) - p.at) / 60000
+    const x = xScale(p.at)
     const point = `${x},${y(p.temp)}`
     if (!last || p.at - last > 5500) segments.push({ start: x, end: x, path: `M${point}`, y: y(p.temp) })
     else {
@@ -28,7 +31,7 @@ export function Chart({ state, fresh }: { state?: Snapshot; fresh: boolean }) {
       <div><small>Suhu Aktual</small><strong>{data?.sensorOk && data.temp !== null ? `${data.temp.toFixed(1)}°C` : '--'}</strong></div>
       <div><small>Target Suhu</small><strong>{data ? `${target.toFixed(1)}°C` : '--'}</strong></div>
     </div>
-    <svg viewBox="0 0 400 245" role="img" aria-label="Grafik suhu aktual dan target, rentang 60 detik">
+    <svg viewBox="0 0 400 245" role="img" aria-label="Grafik suhu aktual dan target dalam 30 menit terakhir">
       <defs><linearGradient id="heat" x2="0" y2="1">
         <stop stopColor="#ff4d00" stopOpacity=".3"/><stop offset="1" stopColor="#ff4d00" stopOpacity=".05"/>
       </linearGradient></defs>
@@ -40,7 +43,10 @@ export function Chart({ state, fresh }: { state?: Snapshot; fresh: boolean }) {
         <path d={path} fill="none" stroke="#ff4d00" strokeWidth="3" strokeLinejoin="round"/>
         <circle cx={end} cy={y} r="4" fill="#ff4d00"/>
       </g>)}
-      <text x="200" y="240" textAnchor="middle">Waktu (60 detik terakhir)</text>
+      {[30, 20, 10, 0].map(minutes => <text key={minutes} x={xScale(now - minutes * 60_000)}
+        y="238" textAnchor={minutes === 0 ? 'end' : 'middle'}>
+        {minutes ? `−${minutes} mnt` : 'Sekarang'}
+      </text>)}
     </svg>
   </section>
 }

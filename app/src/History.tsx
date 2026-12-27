@@ -13,6 +13,15 @@ const labels: Record<string, string> = {
 }
 const dateTime = (epoch: number) => epoch ? new Date(epoch * 1000).toLocaleString('id-ID') : 'Belum tersedia'
 
+function formatDuration(seconds: number | null): string {
+  if (seconds === null || seconds < 0 || !Number.isFinite(seconds)) return '—'
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  const rest = seconds % 60
+  return [hours && `${hours} jam`, minutes && `${minutes} menit`, rest && `${rest} detik`]
+    .filter(Boolean).join(' ') || '0 detik'
+}
+
 export function History({ job, clearJob }: { job: string; clearJob: () => void }) {
   const [status, setStatus] = useState('')
   const [from, setFrom] = useState('')
@@ -70,7 +79,7 @@ export function History({ job, clearJob }: { job: string; clearJob: () => void }
       <summary>{dateTime(row.finished_at)}<small>{row.device_id} · {labels[row.status] ?? row.status}</small></summary>
       <dl>{Object.entries({
         'ID sesi': row.job_id, 'Mulai': dateTime(row.started_at), 'Target': `${row.target_temp} °C`,
-        'Durasi total': `${row.total_duration_sec} detik`, 'Alasan berakhir': row.completion_reason,
+        'Durasi total': formatDuration(row.total_duration_sec), 'Alasan berakhir': row.completion_reason,
         'Suhu min / rata-rata / maks (°C)': [row.temp_min, row.temp_avg, row.temp_max].map(t => t ?? '–').join(' / '),
         'Operator': row.operator_email || 'Tidak tercatat',
       }).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>

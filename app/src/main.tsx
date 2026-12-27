@@ -238,6 +238,6 @@ export function Dashboard({ onRevoked }: {
       </button>
       {!remote && <p className="help">Penghentian lewat HP tidak tersedia. Gunakan kontrol pada alat.</p>}
     </section>
-    <Chart state={snapshot} fresh={fresh}/>
+    <Chart state={snapshot} fresh={fresh} now={snapshot ? snapshot.now + Math.max(0, clock - updatedAt.current) : clock}/>
   </>
 }

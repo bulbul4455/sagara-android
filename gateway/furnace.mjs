@@ -12,6 +12,7 @@ const topic = {
 const states = ['idle', 'running', 'paused', 'complete', 'stopped', 'error']
 const alarms = ['overTemp', 'sensorFail', 'connectionLost', 'processComplete', 'timerComplete']
 const failure = (code) => ({ code })
+const chartWindowMs = 30 * 60_000
 
 export function isCommand(value) {
   if (value?.action === 'stop' || value?.action === 'resume') return true
@@ -44,7 +45,7 @@ export function connectFurnace(url, credentials) {
     const connected = client.connected && subscribed
     const fresh = connected && online && receivedAt !== null && Date.now() - receivedAt < 10_000
     const now = Date.now()
-    return { connected, online, fresh, receivedAt, now, telemetry, alarm, samples: samples.filter(p => now - p.at <= 60_000) }
+    return { connected, online, fresh, receivedAt, now, telemetry, alarm, samples: samples.filter(p => now - p.at <= chartWindowMs) }
   }
 
   client.on('connect', () => {
@@ -88,7 +89,7 @@ export function connectFurnace(url, credentials) {
       ...message,
       temp: message.sensorOk && Number.isFinite(message.temp) ? message.temp : null,
     }
-    samples = samples.filter(p => receivedAt - p.at <= 60_000)
+    samples = samples.filter(p => receivedAt - p.at <= chartWindowMs)
     samples.push({ at: receivedAt, temp: telemetry.temp })
     if (!pending?.acknowledged || !online) return
     const stopped = telemetry.mode === 'web' && telemetry.processState === 'stopped'
